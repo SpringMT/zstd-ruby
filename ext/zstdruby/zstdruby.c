@@ -54,7 +54,7 @@ static VALUE decode_frame_body(VALUE arg) {
   for (;;) {
     ZSTD_outBuffer o = (ZSTD_outBuffer){ st->buf, st->cap, 0 };
     size_t const in_pos_before = st->in.pos;
-    size_t ret = ZSTD_decompressStream(st->dctx, &o, &st->in);
+    size_t ret = zstd_stream_decompress(st->dctx, &o, &st->in, false);
     if (ZSTD_isError(ret)) {
       rb_raise(rb_eRuntimeError, "ZSTD_decompressStream failed: %s", ZSTD_getErrorName(ret));
     }
@@ -96,10 +96,6 @@ static VALUE decode_one_frame(ZSTD_DCtx* dctx, const unsigned char* src, size_t 
     *consumed = st.in.pos;
   }
   return out;
-}
-
-static VALUE decompress_buffered(ZSTD_DCtx* dctx, const char* data, size_t len) {
-  return decode_one_frame(dctx, (const unsigned char*)data, len, Qnil, NULL);
 }
 
 struct decompress_scan {
@@ -155,6 +151,7 @@ static VALUE decompress_scan_body(VALUE arg)
         result = out;
       } else {
         rb_str_cat(result, RSTRING_PTR(out), RSTRING_LEN(out));
+        RB_GC_GUARD(out);
       }
 
       if (consumed == 0) {
@@ -261,7 +258,7 @@ static VALUE rb_cdict_initialize(int argc, VALUE *argv, VALUE self)
 
 static VALUE rb_ddict_alloc(VALUE self)
 {
-  ZSTD_CDict* ddict = NULL;
+  ZSTD_DDict* ddict = NULL;
   return TypedData_Wrap_Struct(self, &ddict_type, ddict);
 }
 
