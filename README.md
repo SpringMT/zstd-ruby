@@ -8,7 +8,7 @@ Ruby binding for zstd(Zstandard - Fast real-time compression algorithm)
 See https://github.com/facebook/zstd
 
 ## Zstd version
-[v1.5.7](https://github.com/facebook/zstd/tree/v1.5.7)
+[v1.6.0](https://github.com/facebook/zstd/tree/v1.6.0)
 
 ## Versioning Policy
 
