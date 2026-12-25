@@ -55,6 +55,52 @@ RSpec.describe Zstd do
       decompressed = Zstd.decompress(compressed)
       expect(decompressed).to eq('abc')
     end
+
+    # Each of these raises after the ZSTD_CCtx has been created. The assertions
+    # pin the behaviour; `rake spec:valgrind` is what catches a leaked context.
+    context 'when it raises after creating the compression context' do
+      it 'raises ArgumentError for an unknown keyword' do
+        expect { Zstd.compress('abc', unknown: 1) }.to raise_error(ArgumentError)
+      end
+
+      it 'raises RangeError for a level that does not fit in an int' do
+        expect { Zstd.compress('abc', level: 2**40) }.to raise_error(RangeError)
+      end
+
+      it 'raises ArgumentError for a dict: that is neither a CDict nor a String' do
+        expect { Zstd.compress('abc', dict: 123) }.to raise_error(ArgumentError)
+      end
+
+      it 'can be interrupted by Thread#raise while compressing' do
+        interrupt = Class.new(StandardError)
+        input = Random.new(42).bytes(1024 * 1024)
+        started = Queue.new
+        proceed = Queue.new
+        returned = false
+
+        # The interrupt is queued before Zstd.compress starts and held back
+        # until a blocking call, so it is delivered when zstd_compress
+        # reacquires the GVL. Nothing here depends on timing: under Valgrind
+        # the main thread can be starved for the whole compression.
+        thread = Thread.new do
+          Thread.handle_interrupt(interrupt => :never) do
+            started.push(true)
+            proceed.pop
+            Thread.handle_interrupt(interrupt => :on_blocking) do
+              Zstd.compress(input)
+              returned = true
+            end
+          end
+        end
+        thread.report_on_exception = false
+        started.pop
+        thread.raise(interrupt)
+        proceed.push(true)
+
+        expect { thread.join }.to raise_error(interrupt)
+        expect(returned).to be false
+      end
+    end
   end
 
   describe 'decompress' do
@@ -126,6 +172,21 @@ RSpec.describe Zstd do
       ].each do |truncated|
         expect { Zstd.decompress(truncated) }.to raise_error(RuntimeError)
       end
+    end
+
+    # These two walk the paths that used to leak the ZSTD_DCtx. Nothing here
+    # asserts the leak itself -- Valgrind or ASan on these examples reports it.
+    it 'should raise when a frame body fails to decode' do
+      # A valid frame header, so libzstd allocates its buffers from it, followed
+      # by a truncated body.
+      good = Zstd.compress(user_json * 50)
+      broken = good.byteslice(0, good.bytesize / 2) + ("\x00" * 32)
+
+      expect { Zstd.decompress(broken) }.to raise_error(RuntimeError)
+    end
+
+    it 'should raise when the dict argument is rejected' do
+      expect { Zstd.decompress(Zstd.compress('abc'), dict: 123) }.to raise_error(ArgumentError)
     end
 
     class DummyForDecompress
