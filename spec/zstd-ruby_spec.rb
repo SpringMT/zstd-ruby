@@ -73,13 +73,32 @@ RSpec.describe Zstd do
 
       it 'can be interrupted by Thread#raise while compressing' do
         interrupt = Class.new(StandardError)
-        input = Random.new(42).bytes(16 * 1024 * 1024)
-        thread = Thread.new { Zstd.compress(input, level: 19) }
+        input = Random.new(42).bytes(1024 * 1024)
+        started = Queue.new
+        proceed = Queue.new
+        returned = false
+
+        # The interrupt is queued before Zstd.compress starts and held back
+        # until a blocking call, so it is delivered when zstd_compress
+        # reacquires the GVL. Nothing here depends on timing: under Valgrind
+        # the main thread can be starved for the whole compression.
+        thread = Thread.new do
+          Thread.handle_interrupt(interrupt => :never) do
+            started.push(true)
+            proceed.pop
+            Thread.handle_interrupt(interrupt => :on_blocking) do
+              Zstd.compress(input)
+              returned = true
+            end
+          end
+        end
         thread.report_on_exception = false
-        sleep 0.1
+        started.pop
         thread.raise(interrupt)
+        proceed.push(true)
 
         expect { thread.join }.to raise_error(interrupt)
+        expect(returned).to be false
       end
     end
   end
